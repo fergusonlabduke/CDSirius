@@ -5,7 +5,6 @@
 import sys
 from node import CDSirius
 
-
 if __name__ == '__main__':
     
     # execute the search

@@ -54,6 +54,8 @@ class CDSirius(object):
                 # submit job
                 job = sirius.init_job()
                 success = sirius.start_job(job, project)
+                
+                # check if search succeeded
                 if not success:
                     raise RuntimeError("SIRIUS processing failed.")
                 
@@ -102,6 +104,9 @@ class CDSirius(object):
         
         # set silencer
         config.silence_api = bool(settings.get("SilenceAPI", True))
+        
+        # set expected signal path (kill-switch)
+        config.signal_path = os.path.join(self._workdir, "sirius_signal.txt")
         
         # set SIRIUS service
         config.service_path = settings["SiriusPath"]

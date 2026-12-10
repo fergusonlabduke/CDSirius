@@ -924,7 +924,11 @@ namespace Duke.FergusonLab.Server.SiriusNode
 			WriteSiriusConfig(scratchDir);
 
 			// export compounds info and spectra
-			WriteCompoundsData(scratchDir);
+			if (WriteCompoundsData(scratchDir) == false)
+			{
+				SendAndLogWarningMessage("No usable compounds found!");
+				return;
+			}
 
 			// execute tool
 			var exitCode = ExecuteScript(scratchDir);
@@ -1009,7 +1013,7 @@ namespace Duke.FergusonLab.Server.SiriusNode
 		/// <summary>
 		/// Prepares and writes compounds data to search.
 		/// </summary>
-		private void WriteCompoundsData(string outputDir)
+		private bool WriteCompoundsData(string outputDir)
 		{
 			// init progress
 			SendAndLogTemporaryMessage("Writing SIRIUS features import...");
@@ -1053,6 +1057,7 @@ namespace Duke.FergusonLab.Server.SiriusNode
 			jsonWriter.WriteStartArrayAsync();
 
 			// read compound annotations
+			var count = 0;
 			foreach (var compound in compoundReader.ReadAllHierarchical<ConsolidatedUnknownCompoundItem, BestHitIonInstanceItem, MassSpectrumInfoItem>(readerSettingsT1: compoundReaderSettings))
 			{
 				JobCancellationToken.ThrowIfCancellationRequested();
@@ -1153,12 +1158,15 @@ namespace Duke.FergusonLab.Server.SiriusNode
 
 				// increase tmp ID
 				++compoundTmpID;
+				++count;
 			}
 
 			// finalize JSON
 			jsonWriter.WriteEndArray();
 
-			SendAndLogVerboseMessage($"Writing {compoundTmpID-1} SIRIUS features import took {timer.ElapsedToDisplayString()}.");
+			SendAndLogVerboseMessage($"Writing {count} SIRIUS features import took {timer.ElapsedToDisplayString()}.");
+
+			return count > 0;
 		}
 
 		/// <summary>
@@ -1199,6 +1207,9 @@ namespace Duke.FergusonLab.Server.SiriusNode
 				throw new MagellanProcessingException("SIRIUS executable not found.");
 			}
 
+			// init kill-switch
+			var killSwitchPath = Path.Combine(outputDir, "sirius_signal.txt");
+
 			// init message parser
 			var messageRegex = new Regex(@"^CDS ([A-Z]+): (.+)$");
 
@@ -1206,12 +1217,15 @@ namespace Duke.FergusonLab.Server.SiriusNode
 			var execParam = $"\"{pythonScript}\" \"{outputDir}\"";
 
 			// run executable
-			var exitCode = ExternalProcessHelper.ExecuteAbortableProcess(
+			var exitCode = DLFProcessHelper.ExecuteProcess(
 
 				// executable and its params
 				pythonPath,
 				FileHelper.GetShortFileName(Path.GetDirectoryName(pythonPath)),
 				execParam,
+
+				// canceling kill-switch
+				killSwitchPath,
 
 				// output messages handler
 				delegate (object sender, DataReceivedEventArgs e)
@@ -1283,10 +1297,13 @@ namespace Duke.FergusonLab.Server.SiriusNode
 				// error handler
 				delegate (object sender, DataReceivedEventArgs e)
 				{
-					// Ignore all error messages since there is too much text going from Sirius
+					// Ignore all error messages since there is too much text going from SIRIUS
 					// and all this text is provided into standard error output.
 					// In addition, it seems to be somehow async, which causes database locks very often.
 				},
+
+				// cancellation grace period
+				8000,
 
 				// cancellation token
 				JobCancellationToken);

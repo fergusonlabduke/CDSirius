@@ -24,10 +24,11 @@ class SiriusConfig(object):
     def __init__(self):
         """Initializes a new instance of SiriusConfig."""
         
-        # message silencer
+        # service
         self.silence_api: bool = True
+        self.signal_path: str = ""
         
-        # main service
+        # SIRIUS service
         self.service_path: str = r"C:\Program Files\Sirius\sirius.exe"
         self.service_port: int | None = 8080
 
@@ -326,15 +327,17 @@ class Sirius(object):
             raise err
         
         # wait while processing
+        progress = -1
         while True:
             
             # get current state
             state = self._api.jobs().get_job(project.project_id, submission.id).progress.state
             
             # show progress
-            progress = self._api.jobs().get_job(project.project_id, submission.id).progress.current_progress
+            progress_now = self._api.jobs().get_job(project.project_id, submission.id).progress.current_progress
             progress_max = self._api.jobs().get_job(project.project_id, submission.id).progress.max_progress
-            if progress_max:
+            if progress_max and progress_now != progress:
+                progress = progress_now
                 self.log(f"{progress/progress_max*100:.0f}", "PROGRESS")
             
             # job done
@@ -352,17 +355,65 @@ class Sirius(object):
                 self.log("SIRIUS job failed.", "ERROR")
                 return False
             
-            # just wait
-            time.sleep(10)
+            # wait and listen for cancellation
+            wait = 10
+            while wait > 0:
+                time.sleep(1)
+                wait -= 1
+                
+                # cancel if needed
+                if self.should_cancel():
+                    self.log("SIRIUS processing cancelled.", "ERROR")
+                    self.close_job(project, submission)
+                    return False
     
     
-    def close_project(self, project):
-        """Deletes related jobs and closes specified project."""
+    def should_cancel(self):
+        """Checks if cancel signal was requested."""
         
-        self.log("Closing SIRIUS jobs and project...", "TEMP")
+        # check if signal specified
+        if not self._config.signal_path:
+            return False
         
+        # check if signal exists
+        return os.path.exists(self._config.signal_path)
+    
+    
+    def close_job(self, project, submission, wait=True):
+        """Deletes specified job."""
+        
+        self.log("Closing SIRIUS job...", "TEMP")
+        self.log(f"Closing SIRIUS job ID: '{submission.id}' for project ID: {project.project_id}", "DEBUG")
+        
+        # close job
         try:
-            self._api.jobs().delete_jobs(project.project_id)
+            self._api.jobs().delete_job(
+                project.project_id,
+                submission.id,
+                cancel_if_running = True,
+                await_deletion = wait)
+        
+        except Exception as err:
+            self.log("Could not close the SIRIUS job!", "ERROR")
+            raise err
+    
+    
+    def close_project(self, project, wait=True):
+        """Deletes specified project and all related jobs."""
+        
+        self.log("Closing SIRIUS project and related jobs...", "TEMP")
+        self.log(f"Closing SIRIUS project ID: '{project.project_id}'", "DEBUG")
+        
+        # close project
+        try:
+            
+            # close project jobs
+            self._api.jobs().delete_jobs(
+                project.project_id,
+                cancel_if_running = True,
+                await_deletion = wait)
+            
+            # close project
             self._api.projects().close_project(project.project_id)
         
         except Exception as err:
@@ -370,7 +421,7 @@ class Sirius(object):
             raise err
     
     
-    def close_all_projects(self):
+    def close_all_projects(self, wait=True):
         """Deletes related jobs and closes all projects."""
         
         self.log("Closing all SIRIUS jobs and projects...", "TEMP")
@@ -382,10 +433,14 @@ class Sirius(object):
         except Exception as err:
             self.log(f"Could not get current SIRIUS projects!", "ERROR")
             raise err
-            
+        
+        # check projects
+        if not projects:
+            self.log("No SIRIUS projects to close.", "DEBUG")
+        
         # delete jobs
         for project in projects:
-            self.close_project(project)
+            self.close_project(project, wait=wait)
     
     
     def set_features(self, project, features):
@@ -931,7 +986,7 @@ if __name__ == '__main__':
     
     # init config
     config = SiriusConfig()
-    config.service_path = r"C:\Sirius\sirius.exe"
+    config.service_path = r"C:\Program Files\Sirius\sirius.exe"
     config.service_port = 8080
     
     # closes all projects and shutdown the service

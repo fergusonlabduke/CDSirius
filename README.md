@@ -113,6 +113,10 @@ The range of possible settings for Sirius is very large and the corresponding jo
 
 ## Changelog
 
+### v1.11
+- Skip processing if no usable compounds found.
+- Delete active job if cancellation requested.
+
 ### v1.10
 - Lower error level for some messages.
 - Allow SIRIUS API messages for debugging.
